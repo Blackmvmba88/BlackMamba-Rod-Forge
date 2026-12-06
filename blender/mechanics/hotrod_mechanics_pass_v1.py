@@ -130,6 +130,10 @@ rear_l  = world_loc('Torus.001', (-2.338,-5.232, -1.733))
 # Mirror rear-left across X for the missing/opposite rear side reference.
 rear_r  = Vector((-rear_l.x, rear_l.y, rear_l.z))
 
+# Ensure primitive operators create separate objects.
+if bpy.context.mode != 'OBJECT':
+    bpy.ops.object.mode_set(mode='OBJECT')
+
 # Rebuild cleanly if script is run more than once.
 delete_collection(ROOT_NAME)
 root = ensure_collection(ROOT_NAME)
@@ -226,7 +230,7 @@ if AUTO_SAVE_COPY and bpy.data.filepath:
     src = bpy.data.filepath
     base, ext = os.path.splitext(src)
     dst = base + '_mechanical_pass' + ext
-    bpy.ops.wm.save_as_mainfile(filepath=dst)
+    bpy.ops.wm.save_as_mainfile(filepath=dst, copy=True)
     print('BlackMamba mechanical pass saved:', dst)
 else:
     print('BlackMamba mechanical pass built. Save the file when ready.')
