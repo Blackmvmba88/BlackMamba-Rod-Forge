@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+from typing import Any
+
 from .geometry_strategies import candidates_for_family
 from .schemas import Criticality, ProjectState, Task
+from .vehicle_geometry import VehicleGeometry
 
 
 DEFAULT_FALLBACKS = [
@@ -25,12 +28,13 @@ def _task(
     part_family: str | None = None,
     pipeline_stage: str = "details",
     checkpoint: bool = False,
+    geometry_constraints: dict[str, Any] | None = None,
 ) -> Task:
     candidates = candidates_for_family(part_family, strategy) if part_family else []
     fallbacks = ["retry_same", *candidates]
     fallbacks.extend(item for item in DEFAULT_FALLBACKS if item not in fallbacks)
 
-    metadata = {
+    metadata: dict[str, Any] = {
         "cognitive_signature": task_id,
         "cognitive_metric": "improvement_score",
         "pipeline_stage": pipeline_stage,
@@ -42,6 +46,8 @@ def _task(
         metadata["part_family"] = part_family
     if candidates:
         metadata["cognitive_candidates"] = candidates
+    if geometry_constraints:
+        metadata["geometry_constraints"] = geometry_constraints
 
     return Task(
         task_id=task_id,
@@ -57,7 +63,15 @@ def _task(
     )
 
 
-def build_hotrod_plan(project_name: str = "blackmamba_hotrod") -> ProjectState:
+def _constraints(geometry: VehicleGeometry | None, task_id: str) -> dict[str, Any]:
+    return geometry.constraints_for(task_id) if geometry is not None else {}
+
+
+def build_hotrod_plan(
+    project_name: str = "blackmamba_hotrod",
+    *,
+    vehicle_geometry: VehicleGeometry | None = None,
+) -> ProjectState:
     tasks = [
         _task(
             "chassis_blockout",
@@ -68,6 +82,7 @@ def build_hotrod_plan(project_name: str = "blackmamba_hotrod") -> ProjectState:
             strategy="chassis_slab",
             part_family="chassis",
             pipeline_stage="blockout",
+            geometry_constraints=_constraints(vehicle_geometry, "chassis_blockout"),
         ),
         _task(
             "cabin_blockout",
@@ -79,6 +94,7 @@ def build_hotrod_plan(project_name: str = "blackmamba_hotrod") -> ProjectState:
             "cabin_box",
             part_family="cabin",
             pipeline_stage="blockout",
+            geometry_constraints=_constraints(vehicle_geometry, "cabin_blockout"),
         ),
         _task(
             "engine_volume",
@@ -88,6 +104,7 @@ def build_hotrod_plan(project_name: str = "blackmamba_hotrod") -> ProjectState:
             Criticality.HIGH,
             4,
             pipeline_stage="blockout",
+            geometry_constraints=_constraints(vehicle_geometry, "engine_volume"),
         ),
         _task(
             "front_wheels",
@@ -98,6 +115,7 @@ def build_hotrod_plan(project_name: str = "blackmamba_hotrod") -> ProjectState:
             strategy="wheel_torus",
             part_family="wheel",
             pipeline_stage="blockout",
+            geometry_constraints=_constraints(vehicle_geometry, "front_wheels"),
         ),
         _task(
             "rear_wheels",
@@ -109,6 +127,7 @@ def build_hotrod_plan(project_name: str = "blackmamba_hotrod") -> ProjectState:
             part_family="wheel",
             pipeline_stage="blockout",
             checkpoint=True,
+            geometry_constraints=_constraints(vehicle_geometry, "rear_wheels"),
         ),
         _task(
             "body_shell",
@@ -120,6 +139,7 @@ def build_hotrod_plan(project_name: str = "blackmamba_hotrod") -> ProjectState:
             "body_box",
             part_family="body",
             pipeline_stage="chassis_body",
+            geometry_constraints=_constraints(vehicle_geometry, "body_shell"),
         ),
         _task(
             "front_axle",
@@ -133,12 +153,63 @@ def build_hotrod_plan(project_name: str = "blackmamba_hotrod") -> ProjectState:
             checkpoint=True,
         ),
         _task(
+            "front_hubs_brakes",
+            "Front hubs and brakes",
+            "Create front hubs, brake interfaces and wheel attachment geometry.",
+            ["chassis_blockout", "front_wheels"],
+            Criticality.HIGH,
+            4,
+            "detail_pass",
+            geometry_constraints=_constraints(vehicle_geometry, "front_hubs_brakes"),
+        ),
+        _task(
+            "front_suspension",
+            "Front suspension",
+            "Build the double-wishbone front suspension around the wheel hubs.",
+            ["chassis_blockout", "front_hubs_brakes"],
+            Criticality.HIGH,
+            5,
+            "detail_pass",
+            geometry_constraints=_constraints(vehicle_geometry, "front_suspension"),
+        ),
+        _task(
+            "steering",
+            "Steering system",
+            "Place rack-and-pinion steering and preserve Ackermann intent.",
+            ["front_suspension"],
+            Criticality.HIGH,
+            4,
+            "detail_pass",
+            geometry_constraints=_constraints(vehicle_geometry, "steering"),
+        ),
+        _task(
+            "rear_axle",
+            "Rear axle and differential",
+            "Create the driven rear axle and differential between the rear wheels.",
+            ["chassis_blockout", "rear_wheels"],
+            Criticality.HIGH,
+            4,
+            "detail_pass",
+            geometry_constraints=_constraints(vehicle_geometry, "rear_axle"),
+        ),
+        _task(
+            "rear_links",
+            "Rear locating links",
+            "Locate the rear axle while preserving driveshaft clearance.",
+            ["chassis_blockout", "rear_axle"],
+            Criticality.HIGH,
+            4,
+            "detail_pass",
+            geometry_constraints=_constraints(vehicle_geometry, "rear_links"),
+        ),
+        _task(
             "front_grille",
             "Front grille",
             "Construct tall vertical grille and support.",
             ["engine_volume", "front_wheels"],
             strategy="front_assembly",
             pipeline_stage="chassis_body",
+            geometry_constraints=_constraints(vehicle_geometry, "front_grille"),
         ),
         _task(
             "headlights",
@@ -147,6 +218,7 @@ def build_hotrod_plan(project_name: str = "blackmamba_hotrod") -> ProjectState:
             ["front_grille"],
             strategy="front_assembly",
             pipeline_stage="chassis_body",
+            geometry_constraints=_constraints(vehicle_geometry, "headlights"),
         ),
         _task(
             "engine_block",
@@ -157,6 +229,17 @@ def build_hotrod_plan(project_name: str = "blackmamba_hotrod") -> ProjectState:
             4,
             "engine_detail",
             pipeline_stage="engine",
+            geometry_constraints=_constraints(vehicle_geometry, "engine_block"),
+        ),
+        _task(
+            "engine_mounts",
+            "Engine mounts",
+            "Anchor the engine block to the chassis with explicit mount geometry.",
+            ["chassis_blockout", "engine_block"],
+            Criticality.HIGH,
+            4,
+            "detail_pass",
+            geometry_constraints=_constraints(vehicle_geometry, "engine_mounts"),
         ),
         _task(
             "blower",
@@ -165,6 +248,7 @@ def build_hotrod_plan(project_name: str = "blackmamba_hotrod") -> ProjectState:
             ["engine_block"],
             strategy="engine_detail",
             pipeline_stage="engine",
+            geometry_constraints=_constraints(vehicle_geometry, "blower"),
         ),
         _task(
             "exhaust",
@@ -173,6 +257,7 @@ def build_hotrod_plan(project_name: str = "blackmamba_hotrod") -> ProjectState:
             ["engine_block"],
             strategy="engine_detail",
             pipeline_stage="engine",
+            geometry_constraints=_constraints(vehicle_geometry, "exhaust"),
         ),
         _task(
             "simple_transmission",
@@ -203,13 +288,34 @@ def build_hotrod_plan(project_name: str = "blackmamba_hotrod") -> ProjectState:
             pipeline_stage="details",
         ),
         _task(
+            "driveshaft",
+            "Driveshaft",
+            "Connect the engine/transmission axis to the rear differential.",
+            ["engine_block", "engine_mounts", "rear_axle"],
+            Criticality.HIGH,
+            4,
+            "detail_pass",
+            geometry_constraints=_constraints(vehicle_geometry, "driveshaft"),
+        ),
+        _task(
             "secondary_details",
             "Secondary details",
-            "Add mirrors, handles, trim and mechanical accents.",
-            ["body_shell", "headlights", "blower", "exhaust", "wheel_mechanics", "simple_driveline"],
+            "Add mirrors, handles, trim and remaining mechanical accents.",
+            [
+                "body_shell",
+                "headlights",
+                "blower",
+                "exhaust",
+                "steering",
+                "rear_links",
+                "driveshaft",
+                "wheel_mechanics",
+                "simple_driveline",
+            ],
             strategy="detail_pass",
             pipeline_stage="details",
             checkpoint=True,
+            geometry_constraints=_constraints(vehicle_geometry, "secondary_details"),
         ),
         _task(
             "materials",
@@ -218,6 +324,7 @@ def build_hotrod_plan(project_name: str = "blackmamba_hotrod") -> ProjectState:
             ["secondary_details"],
             strategy="materials",
             pipeline_stage="details",
+            geometry_constraints=_constraints(vehicle_geometry, "materials"),
         ),
         _task(
             "preview",
@@ -227,9 +334,10 @@ def build_hotrod_plan(project_name: str = "blackmamba_hotrod") -> ProjectState:
             strategy="preview",
             pipeline_stage="details",
             checkpoint=True,
+            geometry_constraints=_constraints(vehicle_geometry, "preview"),
         ),
     ]
-    return ProjectState(
+    state = ProjectState(
         project_name=project_name,
         tasks={task.task_id: task for task in tasks},
         metadata={
@@ -237,3 +345,6 @@ def build_hotrod_plan(project_name: str = "blackmamba_hotrod") -> ProjectState:
             "tutorial_capture": True,
         },
     )
+    if vehicle_geometry is not None:
+        state.metadata["vehicle_geometry"] = vehicle_geometry.to_metadata()
+    return state
