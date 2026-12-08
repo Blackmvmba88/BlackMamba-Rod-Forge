@@ -26,6 +26,8 @@ def _task(
     strategy: str = "primitive_blockout",
     *,
     part_family: str | None = None,
+    pipeline_stage: str = "details",
+    checkpoint: bool = False,
     geometry_constraints: dict[str, Any] | None = None,
 ) -> Task:
     candidates = candidates_for_family(part_family, strategy) if part_family else []
@@ -35,7 +37,11 @@ def _task(
     metadata: dict[str, Any] = {
         "cognitive_signature": task_id,
         "cognitive_metric": "improvement_score",
+        "pipeline_stage": pipeline_stage,
+        "tutorial_step": task_id,
     }
+    if checkpoint:
+        metadata["checkpoint"] = True
     if part_family:
         metadata["part_family"] = part_family
     if candidates:
@@ -75,6 +81,7 @@ def build_hotrod_plan(
             max_attempts=5,
             strategy="chassis_slab",
             part_family="chassis",
+            pipeline_stage="blockout",
             geometry_constraints=_constraints(vehicle_geometry, "chassis_blockout"),
         ),
         _task(
@@ -86,6 +93,7 @@ def build_hotrod_plan(
             5,
             "cabin_box",
             part_family="cabin",
+            pipeline_stage="blockout",
             geometry_constraints=_constraints(vehicle_geometry, "cabin_blockout"),
         ),
         _task(
@@ -95,6 +103,7 @@ def build_hotrod_plan(
             ["chassis_blockout"],
             Criticality.HIGH,
             4,
+            pipeline_stage="blockout",
             geometry_constraints=_constraints(vehicle_geometry, "engine_volume"),
         ),
         _task(
@@ -105,6 +114,7 @@ def build_hotrod_plan(
             Criticality.HIGH,
             strategy="wheel_torus",
             part_family="wheel",
+            pipeline_stage="blockout",
             geometry_constraints=_constraints(vehicle_geometry, "front_wheels"),
         ),
         _task(
@@ -115,6 +125,8 @@ def build_hotrod_plan(
             Criticality.HIGH,
             strategy="wheel_torus",
             part_family="wheel",
+            pipeline_stage="blockout",
+            checkpoint=True,
             geometry_constraints=_constraints(vehicle_geometry, "rear_wheels"),
         ),
         _task(
@@ -126,7 +138,19 @@ def build_hotrod_plan(
             5,
             "body_box",
             part_family="body",
+            pipeline_stage="chassis_body",
             geometry_constraints=_constraints(vehicle_geometry, "body_shell"),
+        ),
+        _task(
+            "front_axle",
+            "Simplified front axle",
+            "Add a readable front beam, steering link and simple suspension.",
+            ["chassis_blockout", "front_wheels"],
+            Criticality.HIGH,
+            4,
+            "front_axle_basic",
+            pipeline_stage="chassis_body",
+            checkpoint=True,
         ),
         _task(
             "front_hubs_brakes",
@@ -184,6 +208,7 @@ def build_hotrod_plan(
             "Construct tall vertical grille and support.",
             ["engine_volume", "front_wheels"],
             strategy="front_assembly",
+            pipeline_stage="chassis_body",
             geometry_constraints=_constraints(vehicle_geometry, "front_grille"),
         ),
         _task(
@@ -192,6 +217,7 @@ def build_hotrod_plan(
             "Create symmetric round headlights.",
             ["front_grille"],
             strategy="front_assembly",
+            pipeline_stage="chassis_body",
             geometry_constraints=_constraints(vehicle_geometry, "headlights"),
         ),
         _task(
@@ -202,6 +228,7 @@ def build_hotrod_plan(
             Criticality.HIGH,
             4,
             "engine_detail",
+            pipeline_stage="engine",
             geometry_constraints=_constraints(vehicle_geometry, "engine_block"),
         ),
         _task(
@@ -220,6 +247,7 @@ def build_hotrod_plan(
             "Create supercharger and intake scoop.",
             ["engine_block"],
             strategy="engine_detail",
+            pipeline_stage="engine",
             geometry_constraints=_constraints(vehicle_geometry, "blower"),
         ),
         _task(
@@ -228,7 +256,36 @@ def build_hotrod_plan(
             "Create exposed exhaust/header forms.",
             ["engine_block"],
             strategy="engine_detail",
+            pipeline_stage="engine",
             geometry_constraints=_constraints(vehicle_geometry, "exhaust"),
+        ),
+        _task(
+            "simple_transmission",
+            "Simplified transmission",
+            "Add a family-friendly gearbox mass behind and below the engine.",
+            ["engine_block", "chassis_blockout"],
+            strategy="transmission_basic",
+            pipeline_stage="engine",
+            checkpoint=True,
+        ),
+        _task(
+            "wheel_mechanics",
+            "Wheel mechanical pass",
+            "Add readable rims, hubs, brakes and a simple tire pattern.",
+            ["front_axle", "front_wheels", "rear_wheels"],
+            Criticality.HIGH,
+            4,
+            "wheel_mechanics_basic",
+            pipeline_stage="wheels",
+            checkpoint=True,
+        ),
+        _task(
+            "simple_driveline",
+            "Simplified driveline",
+            "Connect transmission to a basic rear differential with a visible driveshaft.",
+            ["simple_transmission", "rear_wheels"],
+            strategy="driveline_basic",
+            pipeline_stage="details",
         ),
         _task(
             "driveshaft",
@@ -252,8 +309,12 @@ def build_hotrod_plan(
                 "steering",
                 "rear_links",
                 "driveshaft",
+                "wheel_mechanics",
+                "simple_driveline",
             ],
             strategy="detail_pass",
+            pipeline_stage="details",
+            checkpoint=True,
             geometry_constraints=_constraints(vehicle_geometry, "secondary_details"),
         ),
         _task(
@@ -262,6 +323,7 @@ def build_hotrod_plan(
             "Assign orange paint, exposed metal and tire materials.",
             ["secondary_details"],
             strategy="materials",
+            pipeline_stage="details",
             geometry_constraints=_constraints(vehicle_geometry, "materials"),
         ),
         _task(
@@ -270,10 +332,19 @@ def build_hotrod_plan(
             "Produce evidence render of the assembled vehicle.",
             ["materials"],
             strategy="preview",
+            pipeline_stage="details",
+            checkpoint=True,
             geometry_constraints=_constraints(vehicle_geometry, "preview"),
         ),
     ]
-    state = ProjectState(project_name=project_name, tasks={task.task_id: task for task in tasks})
+    state = ProjectState(
+        project_name=project_name,
+        tasks={task.task_id: task for task in tasks},
+        metadata={
+            "pipeline_stages": ["blockout", "chassis_body", "engine", "wheels", "details"],
+            "tutorial_capture": True,
+        },
+    )
     if vehicle_geometry is not None:
         state.metadata["vehicle_geometry"] = vehicle_geometry.to_metadata()
     return state
